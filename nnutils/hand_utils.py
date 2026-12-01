@@ -1,3 +1,4 @@
+import os
 import os.path as osp
 import pickle
 from typing import Tuple
@@ -15,8 +16,19 @@ from . import geom_utils
 
 
 class ManopthWrapper(nn.Module):
-    def __init__(self, mano_path='/is/cluster/fast/yye/pretrain/body_models/mano_v1_2/models', side='right', **kwargs):
+    def __init__(self, mano_path=None, side='right', **kwargs):
         super().__init__()
+        mano_path = mano_path or os.environ.get('HAPTIC_MANO_PATH')
+        if not mano_path:
+            raise RuntimeError(
+                'MANO model directory is not configured. Pass mano_path or '
+                'set HAPTIC_MANO_PATH.'
+            )
+        mano_file = osp.join(mano_path, f'MANO_{side.upper()}.pkl')
+        if not osp.isfile(mano_file):
+            raise FileNotFoundError(
+                f'HaPTIC MANO model not found: {mano_file}'
+            )
         self.mano_layer_right = ManoLayer(
             mano_root=mano_path, side=side, 
             use_pca=kwargs.get('use_pca', False), ncomps=kwargs.get('ncomps', 45),
@@ -36,10 +48,27 @@ class ManopthWrapper(nn.Module):
                 fname = fname + '_closed'
             else:
                 print('### Warning! hand mesh not closed.')
-        rtn = load_obj(fname + '.obj')
-        self.register_buffer('verts_uv', rtn[2].verts_uvs[None])
-        self.register_buffer('faces_uv', rtn[1].textures_idx[None])
-        self.register_buffer('hand_faces', rtn[1].verts_idx[None])
+        uv_obj_path = fname + '.obj'
+        if osp.isfile(uv_obj_path):
+            rtn = load_obj(uv_obj_path)
+            self.register_buffer('verts_uv', rtn[2].verts_uvs[None])
+            self.register_buffer('faces_uv', rtn[1].textures_idx[None])
+            self.register_buffer('hand_faces', rtn[1].verts_idx[None])
+        else:
+            # Trajectory inference and vertex-colored meshes only need MANO's
+            # triangle topology. UV coordinates are visualization assets that
+            # are not distributed with every licensed MANO download.
+            faces = self.mano_layer_right.th_faces.long().unsqueeze(0)
+            num_vertices = int(self.mano_layer_right.th_v_template.shape[-2])
+            self.register_buffer(
+                'verts_uv', torch.zeros((1, num_vertices, 2), dtype=torch.float32)
+            )
+            self.register_buffer('faces_uv', faces.clone())
+            self.register_buffer('hand_faces', faces)
+            print(
+                f'### Warning! UV OBJ not found at {uv_obj_path}; using MANO '
+                'face topology without textured UV rendering.'
+            )
 
     def forward(self, glb_se3, art_pose, axisang=None, trans=None, return_mesh=True, 
         mode='outer', texture='verts', **kwargs) -> Tuple[Meshes, torch.Tensor]:
