@@ -37,6 +37,16 @@ def load_haptic_model(ckpt_path, device, load_weight=True):
     cfg_path = ckpt_path.split("/checkpoints")[0] + "/config.yaml"
     cfg = OmegaConf.load(cfg_path)
 
+    # The released config contains the authors' relative `_DATA` layout.
+    # Allow callers to provide licensed/local MANO assets without recreating
+    # that repository-specific directory structure.
+    mano_path = os.environ.get("HAPTIC_MANO_PATH")
+    mean_params = os.environ.get("HAPTIC_MANO_MEAN_PARAMS")
+    if mano_path:
+        cfg.MANO.MODEL_PATH = mano_path
+    if mean_params:
+        cfg.MANO.MEAN_PARAMS = mean_params
+
     if "PRETRAINED_WEIGHTS" in cfg.MODEL.BACKBONE:
         cfg.MODEL.BACKBONE.pop("PRETRAINED_WEIGHTS")
     class_ = getattr(haptic_module, cfg.MODEL.get("TARGET", "HAPTIC"))
@@ -52,6 +62,9 @@ def load_haptic_model(ckpt_path, device, load_weight=True):
 def demo(cfg):
     if not cfg.dry:
         infer_seq(cfg)
+    if cfg.get("skip_visualization", False):
+        print("Skipping visualization; inference outputs have been saved.")
+        return
     print('visualizing...')
     vis_seq(cfg)
 
